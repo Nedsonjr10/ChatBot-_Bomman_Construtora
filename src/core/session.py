@@ -64,6 +64,7 @@ class SessionManager:
         if from_me:
             session["status"]       = "AGUARDANDO_HUMANO"
             session["last_updated"] = time.time()
+            session["data"]["human_intervened"] = True
             database.save_session(client_id, phone, session)
             return None
 
@@ -78,7 +79,7 @@ class SessionManager:
 
         # ── TIMEOUT ──────────────────────────────────────────────
         timeout = HUMAN_TIMEOUT if status == "AGUARDANDO_HUMANO" else SESSION_TIMEOUT
-        if last_ts > 0 and (now - last_ts) > timeout:
+        if last_ts > 0 and (now - last_ts) > timeout and not session["data"].get("human_intervened"):
             print(f"[SESSION] Timeout para {phone}. Resetando.")
             session["status"] = "MENU"
             session["data"]   = {}
@@ -96,7 +97,7 @@ class SessionManager:
             any(w in msg_norm for w in RESET_WORDS) or
             message.strip().lower() in ["menu", "início", "inicio"]
         )
-        if is_reset and status not in ("MENU", "AGUARDANDO_ESCOLHA"):
+        if is_reset and status not in ("MENU", "AGUARDANDO_ESCOLHA") and not session["data"].get("human_intervened"):
             session["status"] = "MENU"
             session["data"]   = {}
             status            = "MENU"
@@ -294,8 +295,11 @@ class SessionManager:
         # ESTADO: AGUARDANDO_HUMANO  →  silêncio
         # ══════════════════════════════════════════════════════════
         elif status == "AGUARDANDO_HUMANO":
-            if is_reset:
-                # Usuário pediu menu explicitamente → reativa o bot
+            # Se houve intervenção humana, bot fica em silêncio PARA SEMPRE
+            # Só o atendente pode reativar digitando #bot, #reset ou #voltar
+            if session["data"].get("human_intervened"):
+                reply = None  # Silêncio total
+            elif is_reset:
                 session["status"] = "AGUARDANDO_ESCOLHA"
                 session["data"]   = {}
                 reply = (
@@ -306,7 +310,7 @@ class SessionManager:
                     "3️⃣ Falar com Atendente 👤"
                 )
             else:
-                reply = None  # Silêncio total enquanto humano atende
+                reply = None
 
         # ── Fallback geral ────────────────────────────────────────
         else:
