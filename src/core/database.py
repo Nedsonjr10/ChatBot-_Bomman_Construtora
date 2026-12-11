@@ -19,39 +19,33 @@ def init_db():
     conn = get_connection()
     cursor = conn.cursor()
     
-    # Check if table needs migration (adding client_id)
+    # PRAGMA table_info devolve lista vazia quando a tabela NÃO existe
+    # (banco novo) — nesse caso não há nada a migrar, só criar.
     cursor.execute("PRAGMA table_info(sessions)")
     columns = [row[1] for row in cursor.fetchall()]
-    
-    if "client_id" not in columns:
+    table_exists = bool(columns)
+
+    # Só migra se a tabela existe mas é do esquema antigo (sem client_id)
+    if table_exists and "client_id" not in columns:
         print("[DB] Migrating database to multitenant schema...")
-        # Backup old data if needed, but since it's a POC and schema changes PK, 
+        # Backup old data if needed, but since it's a POC and schema changes PK,
         # it's safer to recreate or alter. Recreating is cleaner for POC.
         cursor.execute("DROP TABLE IF EXISTS sessions_old")
         cursor.execute("ALTER TABLE sessions RENAME TO sessions_old")
-        
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS sessions (
-                client_id TEXT NOT NULL,
-                phone TEXT NOT NULL,
-                data TEXT NOT NULL,
-                updated_at REAL,
-                PRIMARY KEY (client_id, phone)
-            )
-        ''')
         # We don't port data from sessions_old because we don't know the client_id for old sessions.
         print("[DB] Migration complete. Old table renamed to sessions_old.")
-    else:
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS sessions (
-                client_id TEXT NOT NULL,
-                phone TEXT NOT NULL,
-                data TEXT NOT NULL,
-                updated_at REAL,
-                PRIMARY KEY (client_id, phone)
-            )
-        ''')
-    
+
+    # Cria a tabela se não existe (banco novo ou logo após a migração acima)
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS sessions (
+            client_id TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            data TEXT NOT NULL,
+            updated_at REAL,
+            PRIMARY KEY (client_id, phone)
+        )
+    ''')
+
     conn.commit()
     conn.close()
 

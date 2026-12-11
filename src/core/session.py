@@ -13,12 +13,26 @@ RESET_WORDS = [
 ]
 
 
+ADMIN_COMMANDS = ("#bot", "#reset", "#voltar")
+
+
 def normalize(text: str) -> str:
     if not text:
         return ""
     text = unidecode(text).lower()
     text = re.sub(r"[^a-z0-9\s]", "", text)
     return " ".join(text.split())
+
+
+def has_word(msg_norm: str, words) -> bool:
+    """True se alguma das palavras aparece como palavra INTEIRA em msg_norm.
+
+    Evita falsos positivos como "oi" dentro de "Goiania" ou "ok" dentro de
+    "book". Letras repetidas 3+ vezes são colapsadas ("valeuuu" -> "valeu",
+    "oiiii" -> "oi"), igual ao triage.
+    """
+    collapsed = re.sub(r"(.)\1{2,}", r"\1", msg_norm)
+    return any(re.search(rf"\b{re.escape(w)}\b", collapsed) for w in words)
 
 
 class SessionManager:
@@ -60,8 +74,23 @@ class SessionManager:
 
         session = self.get_session(client_id, phone)
 
-        # Mensagem enviada pelo atendente → silêncio e marca handoff
+        # Mensagem enviada pelo atendente (pelo próprio celular da empresa)
         if from_me:
+            # Comando do atendente para devolver a conversa ao bot.
+            # Só vale quando vem do atendente (from_me): um cliente digitando
+            # "#bot" NÃO reativa o bot.
+            if message.strip().lower() in ADMIN_COMMANDS:
+                session["status"]       = "MENU"
+                session["data"]         = {}
+                session["last_updated"] = time.time()
+                database.save_session(client_id, phone, session)
+                return {
+                    "status":        "MENU",
+                    "reply_message": "🤖 Controle retornado ao bot. Digite *Olá* para começar.",
+                    "action":        "ADMIN_RESET"
+                }
+
+            # Qualquer outra mensagem do atendente → silêncio e marca handoff
             session["status"]       = "AGUARDANDO_HUMANO"
             session["last_updated"] = time.time()
             session["data"]["human_intervened"] = True
@@ -94,7 +123,7 @@ class SessionManager:
         # ── RESET GLOBAL ─────────────────────────────────────────
         is_reset = (
             intent == "GREETING" or
-            any(w in msg_norm for w in RESET_WORDS) or
+            has_word(msg_norm, RESET_WORDS) or
             message.strip().lower() in ["menu", "início", "inicio"]
         )
         if is_reset and status not in ("MENU", "AGUARDANDO_ESCOLHA") and not session["data"].get("human_intervened"):
@@ -102,16 +131,8 @@ class SessionManager:
             session["data"]   = {}
             status            = "MENU"
 
-        # ── COMANDO ADMIN ─────────────────────────────────────────
-        if message.strip().lower() in ["#bot", "#reset", "#voltar"]:
-            session["status"] = "MENU"
-            session["data"]   = {}
-            database.save_session(client_id, phone, session)
-            return {
-                "status":        "MENU",
-                "reply_message": "🤖 Controle retornado ao bot. Digite *Olá* para começar.",
-                "action":        "ADMIN_RESET"
-            }
+        # (O comando de admin #bot/#reset/#voltar é tratado acima, no bloco
+        #  from_me — só o atendente pode usá-lo.)
 
         # ── HANDLER DE GRATIDÃO (global, exceto modo humano) ─────
         gratitude = [
@@ -119,7 +140,7 @@ class SessionManager:
             "grata", "brigado", "brigada", "joia", "ok", "certo"
         ]
         if status != "AGUARDANDO_HUMANO" and \
-           any(w in msg_norm for w in gratitude) and len(message) < 25:
+           has_word(msg_norm, gratitude) and len(message) < 25:
             database.save_session(client_id, phone, session)
             return {
                 "status":        status,
